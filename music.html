@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MusicBox — Local Audio (IndexedDB)</title>
+  <style>
+    /* Theme: dark, NCT-like */
+    :root{
+      --bg:#0b1312;
+      --panel:#0f1817;
+      --muted:#bfc9c7;
+      --text:#eaf0ef;
+      --accent:#46c1b6;
+      --card:#14201f;
+      --line:rgba(255,255,255,0.04);
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:linear-gradient(180deg,#07110f,#071111); color:var(--text); -webkit-font-smoothing:antialiased}
+    .app{display:grid;grid-template-columns:250px 1fr;min-height:100vh;gap:18px;padding:18px}
+    /* Sidebar */
+    .sidebar{background:var(--panel);border-radius:12px;padding:18px;border:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
+    .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px}
+    .nav{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+    .nav button{background:transparent;border:0;color:var(--muted);text-align:left;padding:10px;border-radius:8px;cursor:pointer}
+    .nav button.active{background:linear-gradient(90deg, rgba(70,193,182,0.12), rgba(70,193,182,0.06));color:var(--text)}
+    .sidebar .section-title{color:var(--muted);font-size:12px;margin-top:8px}
+    .pill{display:flex;align-items:center;gap:8px;padding:8px;background:#0c1413;border-radius:8px;border:1px solid var(--line)}
+    /* Main */
+    .main{display:flex;flex-direction:column;gap:14px}
+    .topbar{display:flex;gap:12px;align-items:center}
+    .search{flex:1;display:flex;gap:8px}
+    .input{background:#071515;border:1px solid var(--line);color:var(--text);padding:10px;border-radius:10px;min-width:0}
+    .btn{background:linear-gradient(90deg,var(--accent),#8ae1d5);color:#033; border:0;padding:10px 12px;border-radius:10px;cursor:pointer;font-weight:600}
+    /* grid cards like playlist tiles */
+    .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+    .card{background:var(--card);padding:14px;border-radius:12px;border:1px solid var(--line);display:flex;flex-direction:column;gap:10px;min-height:96px}
+    .card .title{font-weight:700}
+    .card .meta{color:var(--muted);font-size:13px}
+    /* player bottom */
+    .playerbar{position:fixed;left:18px;right:18px;bottom:18px;background:linear-gradient(180deg,#06110f,#0b1413);border-radius:12px;padding:12px;border:1px solid var(--line);display:flex;gap:12px;align-items:center;z-index:50}
+    .mini{display:flex;gap:12px;align-items:center;min-width:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    .progress{display:flex;gap:8px;align-items:center;flex:1}
+    input[type="range"]{width:100%}
+    .queue-list{max-height:380px;overflow:auto;padding-right:6px}
+    .queue-item{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;cursor:pointer}
+    .queue-item:hover{background:rgba(255,255,255,0.02)}
+    .muted{color:var(--muted)}
+    .badge{background:rgba(255,255,255,0.02);padding:6px 8px;border-radius:999px;font-size:12px}
+    /* small screens */
+    @media (max-width:900px){
+      .app{grid-template-columns:1fr;padding-bottom:120px}
+      .playerbar{left:8px;right:8px}
+    }
+    /* progress text small */
+    .time{font-size:12px;color:var(--muted);min-width:40px;text-align:center}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand"><div style="width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#8ae1d5);display:grid;place-items:center;font-weight:800;color:#012">♫</div> MusicBox</div>
+      <div class="nav" id="navTabs">
+        <button class="active" data-page="explore">Khám phá</button>
+        <button data-page="library">Thư viện</button>
+        <button data-page="upload">Đăng nhạc</button>
+        <button data-page="player">Nghe</button>
+        <button data-page="settings">Cài đặt</button>
+      </div>
+
+      <div class="section-title">Thể loại</div>
+      <div id="genrePills" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+
+      <div class="section-title">Bộ lọc</div>
+      <label class="pill"><input type="checkbox" id="filterLiked"> Chỉ đã thích</label>
+
+      <div style="margin-top:auto">
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn" id="exportBtn">Xuất</button>
+          <input type="file" id="importFile" style="display:none"/>
+          <button class="btn" id="importBtn">Nhập</button>
+        </div>
+        <div style="margin-top:8px;color:var(--muted);font-size:13px">Dữ liệu nhạc được lưu cục bộ (IndexedDB). Không bị mất khi thoát trình duyệt.</div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="main">
+      <div class="topbar">
+        <div style="font-size:22px;font-weight:800">Chào buổi tối</div>
+        <div class="search">
+          <input id="globalSearch" class="input" placeholder="Tìm bài, nghệ sĩ, thể loại..." />
+          <button class="btn" id="searchBtn">Tìm</button>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="shuffleBtn">🔀 Trộn</button>
+        </div>
+      </div>
+
+      <!-- Explore / Tiles -->
+      <section id="explore" class="page">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2 style="margin:0">Gợi ý cho bạn</h2>
+          <div class="muted">Các playlist & bài hát mẫu</div>
+        </div>
+        <div class="tiles" id="tiles"></div>
+      </section>
+
+      <!-- Library -->
+      <section id="library" class="page" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2 style="margin:0">Thư viện của bạn</h2>
+          <div class="muted" id="libraryCount">0 bài</div>
+        </div>
+        <div class="queue-list" id="libraryList"></div>
+      </section>
+
+      <!-- Upload -->
+      <section id="upload" class="page" style="display:none">
+        <h2>Đăng nhạc</h2>
+        <form id="uploadForm" style="display:flex;flex-direction:column;gap:8px;max-width:720px">
+          <input class="input" id="songTitle" placeholder="Tiêu đề" required />
+          <input class="input" id="songArtist" placeholder="Nghệ sĩ" required />
+          <input class="input" id="songGenre" placeholder="Thể loại" />
+          <input type="file" id="songFile" accept="audio/*" required />
+          <div style="display:flex;gap:8px">
+            <button class="btn" type="submit">Tải lên và lưu</button>
+            <button type="button" class="btn" id="addSampleBtn">Thêm 5 mẫu nhanh</button>
+          </div>
+          <div class="muted">Các file nhạc sẽ được lưu cục bộ trong trình duyệt.</div>
+        </form>
+      </section>
+
+      <!-- Player -->
+      <section id="player" class="page" style="display:none">
+        <h2>Nghe nhạc</h2>
+        <div style="display:flex;gap:16px">
+          <div style="flex:1">
+            <div style="background:var(--card);padding:12px;border-radius:10px;border:1px solid var(--line)">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div>
+                  <div id="nowTitle" style="font-weight:800">—</div>
+                  <div id="nowArtist" class="muted">—</div>
+                </div>
+                <div id="nowBadge" class="badge">—</div>
+              </div>
+              <div style="margin-top:12px" class="progress">
+                <div class="time" id="curTime">0:00</div>
+                <input type="range" id="seek" min="0" max="100" value="0" />
+                <div class="time" id="durTime">0:00</div>
+              </div>
+              <div style="margin-top:10px;display:flex;gap:8px;align-items:center" class="controls">
+                <button class="btn" id="prevBtn">⏮️</button>
+                <button class="btn" id="rewBtn">⏪ 10s</button>
+                <button class="btn" id="playBtn">▶️</button>
+                <button class="btn" id="fwdBtn">⏩ 10s</button>
+                <button class="btn" id="nextBtn">⏭️</button>
+                <label class="pill">Âm lượng <input id="vol" type="range" min="0" max="1" step="0.01" value="1" style="margin-left:8px"></label>
+                <label class="pill"><input id="loop" type="checkbox"> Lặp</label>
+                <button class="btn" id="likeBtn">💖</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="width:360px">
+            <div style="background:var(--card);padding:12px;border-radius:10px;border:1px solid var(--line);max-height:420px;overflow:auto">
+              <h3 style="margin-top:0">Hàng chờ phát</h3>
+              <div id="queueList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="settings" class="page" style="display:none">
+        <h2>Cài đặt</h2>
+        <div class="muted">Các dữ liệu nhạc được lưu trong IndexedDB của trình duyệt. Bạn có thể xuất/nhập metadata (không chứa file) hoặc xóa toàn bộ dữ liệu.</div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn" id="clearBtn">Xoá toàn bộ dữ liệu</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Player bar fixed -->
+  <div class="playerbar" aria-hidden="false">
+    <div class="mini">
+      <div style="width:48px;height:48px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#8ae1d5);display:grid;place-items:center;font-weight:800;color:#023">♫</div>
+      <div style="min-width:0">
+        <div id="miniTitle" style="font-weight:700">Chưa phát</div>
+        <div id="miniArtist" class="muted">—</div>
+      </div>
+    </div>
+    <div style="flex:1;display:flex;gap:8px;align-items:center">
+      <div class="controls">
+        <button class="btn" id="miniPrev">⏮️</button>
+        <button class="btn" id="miniPlay">▶️</button>
+        <button class="btn" id="miniNext">⏭️</button>
+      </div>
+      <div style="flex:1" class="progress">
+        <input id="miniSeek" type="range" min="0" max="100" value="0" />
+      </div>
+      <div style="width:120px;display:flex;gap:8px;align-items:center;justify-content:flex-end">
+        <div class="muted" id="miniTime">0:00</div>
+        <div id="miniLike">💖 0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audio element (single) -->
+  <audio id="audio" crossorigin="anonymous"></audio>
+
+  <script>
+  /************************************************************************
+   * MUSICBOX (single-file)
+   * - Lưu trữ nhạc (file blobs) trong IndexedDB để không mất khi thoát.
+   * - Giao diện: explore, library, upload, player, settings.
+   * - Tạo seed 50 bản nhạc (sine tones) khi DB rỗng.
+   * - Không dùng hình ảnh/video (chỉ audio).
+   ************************************************************************/
+
+  // ---------- IndexedDB helper ----------
+  const DB_NAME = 'musicbox-db';
+  const DB_VERSION = 1;
+  const STORE_SONGS = 'songs'; // store song blobs + metadata
+  function openDB(){
+    return new Promise((resolve, reject)=>{
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if(!db.objectStoreNames.contains(STORE_SONGS)){
+          const os = db.createObjectStore(STORE_SONGS, { keyPath: 'id' });
+          os.createIndex('by_created', 'createdAt');
+        }
+      };
+      req.onsuccess = ()=> resolve(req.result);
+      req.onerror = ()=> reject(req.error);
+    });
+  }
+  function idbPut(song){
+    return openDB().then(db => new Promise((res, rej)=>{
+      const tx = db.transaction(STORE_SONGS, 'readwrite');
+      tx.objectStore(STORE_SONGS).put(song);
+      tx.oncomplete = ()=> { db.close(); res(true); };
+      tx.onerror = ()=> { db.close(); rej(tx.error); };
+    }));
+  }
+  function idbGetAll(){
+    return openDB().then(db => new Promise((res, rej)=>{
+      const tx = db.transaction(STORE_SONGS, 'readonly');
+      const cur = tx.objectStore(STORE_SONGS).getAll();
+      cur.onsuccess = ()=> { db.close(); res(cur.result); };
+      cur.onerror = ()=> { db.close(); rej(cur.error); };
+    }));
+  }
+  function idbDeleteAll(){
+    return openDB().then(db => new Promise((res, rej)=>{
+      const tx = db.transaction(STORE_SONGS, 'readwrite');
+      const store = tx.objectStore(STORE_SONGS);
+      const clearReq = store.clear();
+      clearReq.onsuccess = ()=> { db.close(); res(true); };
+      clearReq.onerror = ()=> { db.close(); rej(clearReq.error); };
+    }));
+  }
+
+  // ---------- App state ----------
+  let state = {
+    songs: [], // each: { id, title, artist, genre, createdAt, likes, premium (bool) }
+    queue: [],
+    index: 0
+  };
+
+  // DOM refs
+  const tilesEl = document.getElementById('tiles');
+  const libraryListEl = document.getElementById('libraryList');
+  const queueListEl = document.getElementById('queueList');
+  const audioEl = document.getElementById('audio');
+
+  // navigation
+  document.querySelectorAll('#navTabs button').forEach(btn=>{
+    btn.addEventListener('click', ()=> {
+      document.querySelectorAll('#navTabs button').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      const page = btn.dataset.page;
+      document.querySelectorAll('.page').forEach(p=>p.style.display = (p.id===page?'':'none'));
+      // render necessary views
+      if(page==='explore') renderTiles();
+      if(page==='library') renderLibrary();
+      if(page==='player') renderQueueUI();
+    });
+  });
+
+  // ---------- Render UI ----------
+  function renderGenrePills(){
+    const wrap = document.getElementById('genrePills'); wrap.innerHTML = '';
+    const genres = Array.from(new Set(state.songs.map(s=>s.genre).filter(Boolean)));
+    if(genres.length===0){
+      ['Lo-fi','Pop','EDM','Ambient','Jazz','Hip-hop'].forEach(g=>{
+        const el = document.createElement('div'); el.className='badge'; el.textContent=g; wrap.appendChild(el);
+      });
+      return;
+    }
+    genres.forEach(g=>{
+      const el = document.createElement('div'); el.className='badge'; el.textContent=g; wrap.appendChild(el);
+    });
+  }
+
+  function renderTiles(){
+    tilesEl.innerHTML = '';
+    // Show first: featured playlists (static)
+    const playlists = [
+      { title:'Gen Z Hits', meta:'Top trending' },
+      { title:'TikTok Thịnh Hành', meta:'Thịnh hành trên mạng' },
+      { title:'Chill Vibes', meta:'Thư giãn nhẹ nhàng' },
+      { title:'EDM Mix', meta:'Sôi động' },
+      { title:'Lo-fi Beats', meta:'Tập trung & học tập' },
+      { title:'Night Jazz', meta:'Nhạc buổi tối' }
+    ];
+    playlists.forEach(p=>{
+      const card = document.createElement('div'); card.className='card';
+      card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><div><div class="title">${p.title}</div><div class="meta">${p.meta}</div></div><div class="muted">▶</div></div>`;
+      card.addEventListener('click', ()=> {
+        // play first matching genre or just shuffle play
+        const found = state.songs.find(s => s.genre && p.title.toLowerCase().includes(s.genre.toLowerCase()));
+        if(found){
+          setQueue(state.songs); const idx = state.songs.findIndex(x=>x.id===found.id); playIndex(idx);
+          activatePlayerTab();
+        } else {
+          // fallback: shuffle and play first
+          setQueue(state.songs.slice()); shuffleQueue(); playIndex(0); activatePlayerTab();
+        }
+      });
+      tilesEl.appendChild(card);
+    });
+
+    // Also list some individual hot songs (first 12)
+    const hotHeader = document.createElement('h3'); hotHeader.textContent='Bài hát nổi bật';
+    tilesEl.appendChild(hotHeader);
+    state.songs.slice(0,12).forEach(s=>{
+      const card = document.createElement('div'); card.className='card';
+      card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><div><div class="title">${s.title}</div><div class="meta">${s.artist} • ${s.genre||'—'}</div></div><div class="muted">▶</div></div>`;
+      card.addEventListener('click', ()=> {
+        const idx = state.songs.findIndex(x=>x.id===s.id);
+        setQueue(state.songs); playIndex(idx); activatePlayerTab();
+      });
+      tilesEl.appendChild(card);
+    });
+  }
+
+  function renderLibrary(){
+    libraryListEl.innerHTML = '';
+    document.getElementById('libraryCount').textContent = `${state.songs.length} bài`;
+    state.songs.forEach((s,i)=>{
+      const row = document.createElement('div'); row.className='queue-item';
+      row.innerHTML = `<div style="min-width:0"><div style="font-weight:700">${s.title}</div><div class="muted">${s.artist} • ${s.genre||'—'}</div></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn" data-id="${s.id}" data-action="play">Phát</button>
+          <button class="btn" data-id="${s.id}" data-action="del">Xóa</button>
+        </div>`;
+      libraryListEl.appendChild(row);
+    });
+    // attach handlers
+    libraryListEl.querySelectorAll('button').forEach(btn=>{
+      btn.addEventListener('click', async (e)=>{
+        const id = btn.dataset.id; const action = btn.dataset.action;
+        if(action==='play'){
+          const idx = state.songs.findIndex(x=>x.id===id);
+          setQueue(state.songs); playIndex(idx); activatePlayerTab();
+        } else if(action==='del'){
+          if(confirm('Xoá bài hát này khỏi thư viện?')){
+            await deleteSongById(id);
+            await loadSongsFromDB();
+            renderLibrary();
+            renderTiles();
+            renderQueueUI();
+          }
+        }
+      });
+    });
+  }
+
+  function renderQueueUI(){
+    queueListEl.innerHTML = '';
+    state.queue.forEach((s,i)=>{
+      const item = document.createElement('div'); item.className = 'queue-item';
+      item.innerHTML = `<div style="min-width:0"><div style="font-weight:700">${i+1}. ${s.title}</div><div class="muted">${s.artist} • ${s.genre||'—'}</div></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn" data-act="p" data-i="${i}">▶</button>
+          <button class="btn" data-act="l" data-i="${i}">💖 ${s.likes||0}</button>
+        </div>`;
+      item.addEventListener('click', (ev)=>{
+        if(ev.target.tagName.toLowerCase() === 'button') return; // ignore clicks on buttons
+        playIndex(i);
+      });
+      queueListEl.appendChild(item);
+    });
+    // button handlers
+    queueListEl.querySelectorAll('button').forEach(b=>{
+      b.addEventListener('click', (e)=>{
+        const act = b.dataset.act; const i = +b.dataset.i;
+        if(act==='p'){ playIndex(i); }
+        if(act==='l'){ likeSongAtIndex(i); renderQueueUI(); }
+      });
+    });
+  }
+
+  // ---------- Audio playback & queue ----------
+  function setQueue(arr){
+    state.queue = arr.slice();
+    state.index = 0;
+    renderQueueUI();
+  }
+  function playIndex(i){
+    if(!state.queue[i]) return;
+    state.index = i;
+    const s = state.queue[i];
+    // get blob URL from IDB by id
+    loadSongBlobURL(s.id).then(url=>{
+      if(!url) return alert('Không lấy được file âm thanh (đã bị xóa?).');
+      audioEl.src = url;
+      audioEl.play().catch(()=>{ /* autoplay blocked */ });
+      updateNowPlaying(s);
+    });
+  }
+  function updateNowPlaying(s){
+    document.getElementById('nowTitle').textContent = s.title;
+    document.getElementById('nowArtist').textContent = s.artist || '—';
+    document.getElementById('nowBadge').textContent = s.genre || '—';
+    document.getElementById('miniTitle').textContent = s.title;
+    document.getElementById('miniArtist').textContent = s.artist || '—';
+    document.getElementById('miniLike').textContent = `💖 ${s.likes||0}`;
+  }
+  function prevTrack(){ if(state.index>0) playIndex(state.index-1); }
+  function nextTrack(){ if(state.index < state.queue.length -1) playIndex(state.index+1); }
+
+  audioEl.addEventListener('timeupdate', ()=>{
+    const cur = audioEl.currentTime || 0;
+    const dur = audioEl.duration || 0;
+    const pct = dur ? (cur/dur)*100 : 0;
+    document.getElementById('seek').value = pct;
+    document.getElementById('miniSeek').value = pct;
+    document.getElementById('curTime').textContent = formatTime(cur);
+    document.getElementById('durTime').textContent = formatTime(dur);
+    document.getElementById('miniTime').textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
+  });
+  audioEl.addEventListener('ended', ()=>{
+    if(document.getElementById('loop').checked){ audioEl.play(); return; }
+    if(state.index < state.queue.length -1) nextTrack(); else { /* stop */ }
+  });
+
+  // seek handlers
+  document.getElementById('seek').addEventListener('input', (e)=>{
+    const val = +e.target.value;
+    if(audioEl.duration) audioEl.currentTime = (val/100) * audioEl.duration;
+  });
+  document.getElementById('miniSeek').addEventListener('input', (e)=>{
+    const val = +e.target.value;
+    if(audioEl.duration) audioEl.currentTime = (val/100) * audioEl.duration;
+  });
+
+  // controls
+  document.getElementById('playBtn').addEventListener('click', togglePlay);
+  document.getElementById('miniPlay').addEventListener('click', togglePlay);
+  document.getElementById('prevBtn').addEventListener('click', prevTrack);
+  document.getElementById('miniPrev').addEventListener('click', prevTrack);
+  document.getElementById('nextBtn').addEventListener('click', nextTrack);
+  document.getElementById('miniNext').addEventListener('click', nextTrack);
+  document.getElementById('rewBtn').addEventListener('click', ()=>{ audioEl.currentTime = Math.max(0, audioEl.currentTime - 10); });
+  document.getElementById('fwdBtn').addEventListener('click', ()=>{ audioEl.currentTime = Math.min(audioEl.duration || 0, audioEl.currentTime + 10); });
+  document.getElementById('vol').addEventListener('input', (e)=>{ audioEl.volume = +e.target.value; });
+  document.getElementById('likeBtn').addEventListener('click', ()=>{ likeSongAtIndex(state.index); renderQueueUI(); });
+
+  function togglePlay(){
+    if(audioEl.paused){ audioEl.play().catch(()=>{}); document.getElementById('playBtn').textContent='⏸️'; document.getElementById('miniPlay').textContent='⏸️'; }
+    else { audioEl.pause(); document.getElementById('playBtn').textContent='▶️'; document.getElementById('miniPlay').textContent='▶️'; }
+  }
+
+  // keyboard space toggles
+  window.addEventListener('keydown', (e)=>{ if(e.code==='Space' && document.activeElement.tagName.toLowerCase()!=='input' && document.activeElement.tagName.toLowerCase()!=='textarea'){ e.preventDefault(); togglePlay(); }});
+
+  // ---------- Like / queue helpers ----------
+  function likeSongAtIndex(i){
+    const s = state.queue[i];
+    if(!s) return;
+    s.likes = (s.likes || 0) + 1;
+    // update DB metadata
+    updateSongMetaLikes(s.id, s.likes);
+    // reflect in main state (mirror)
+    const global = state.songs.find(x=>x.id===s.id);
+    if(global) global.likes = s.likes;
+    document.getElementById('miniLike').textContent = `💖 ${s.likes||0}`;
+    renderLibrary();
+    renderQueueUI();
+  }
+
+  // ---------- Storage: song blobs ----------
+  async function saveSongBlob(fileOrBlob, meta){
+    // meta must contain id, title, artist, genre, createdAt, likes
+    // fileOrBlob: Blob or File
+    const blob = fileOrBlob instanceof Blob ? fileOrBlob : new Blob([fileOrBlob]);
+    const rec = Object.assign({}, meta, { blob });
+    await idbPut(rec);
+  }
+  async function loadSongsFromDB(){
+    const recs = await idbGetAll();
+    // recs: [{id,title,...,blob}]
+    state.songs = recs.map(r=>({
+      id: r.id,
+      title: r.title,
+      artist: r.artist,
+      genre: r.genre,
+      createdAt: r.createdAt,
+      likes: r.likes || 0,
+      premium: r.premium || false
+    })).sort((a,b)=>b.createdAt - a.createdAt);
+    // keep recs in memory? We'll retrieve blob on demand via idbGetAll then find record.
+    renderGenrePills();
+    renderLibrary();
+    renderTiles();
+    renderQueueUI();
+  }
+
+  function loadSongBlobURL(id){
+    // returns objectURL to use as audio src (revoked when new url created?)
+    return openDB().then(db=>new Promise((res,rej)=>{
+      const tx = db.transaction(STORE_SONGS,'readonly');
+      const req = tx.objectStore(STORE_SONGS).get(id);
+      req.onsuccess = ()=>{
+        const rec = req.result;
+        db.close();
+        if(!rec || !rec.blob) return res(null);
+        const url = URL.createObjectURL(rec.blob);
+        res(url);
+      };
+      req.onerror = ()=>{ db.close(); rej(req.error); };
+    }));
+  }
+
+  async function deleteSongById(id){
+    return openDB().then(db=>new Promise((res,rej)=>{
+      const tx = db.transaction(STORE_SONGS,'readwrite');
+      const req = tx.objectStore(STORE_SONGS).delete(id);
+      req.onsuccess = ()=>{ db.close(); res(true); };
+      req.onerror = ()=>{ db.close(); rej(req.error); };
+    }));
+  }
+
+  async function updateSongMetaLikes(id, likes){
+    return openDB().then(db=>new Promise((res,rej)=>{
+      const tx = db.transaction(STORE_SONGS,'readwrite');
+      const store = tx.objectStore(STORE_SONGS);
+      const getReq = store.get(id);
+      getReq.onsuccess = ()=>{
+        const rec = getReq.result;
+        if(!rec){ db.close(); res(false); return; }
+        rec.likes = likes;
+        const putReq = store.put(rec);
+        putReq.onsuccess = ()=>{ db.close(); res(true); };
+        putReq.onerror = ()=>{ db.close(); rej(putReq.error); };
+      };
+      getReq.onerror = ()=>{ db.close(); rej(getReq.error); };
+    }));
+  }
+
+  // ---------- Upload handling ----------
+  document.getElementById('uploadForm').addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const title = document.getElementById('songTitle').value.trim();
+    const artist = document.getElementById('songArtist').value.trim();
+    const genre = document.getElementById('songGenre').value.trim() || 'Unknown';
+    const file = document.getElementById('songFile').files[0];
+    if(!file) return alert('Chọn file audio trước');
+    const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+    const meta = { id, title, artist, genre, createdAt: Date.now(), likes:0, premium:false };
+    await saveSongBlob(file, meta);
+    await loadSongsFromDB();
+    alert('Đã lưu bài hát vào thư viện.');
+    document.getElementById('uploadForm').reset();
+  });
+
+  // quick add 5 sample tones
+  document.getElementById('addSampleBtn').addEventListener('click', async ()=>{
+    const freqs = [330,392,440,494,523];
+    for(let f of freqs){
+      const blob = await generateToneWavBlob(f, 6, 0.14);
+      const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      const meta = { id, title:`Tone ${f}Hz`, artist:'Generator', genre:'Ambient', createdAt: Date.now(), likes:0, premium:false };
+      await saveSongBlob(blob, meta);
+    }
+    await loadSongsFromDB();
+    alert('Đã thêm 5 mẫu');
+  });
+
+  // ---------- Seed: create 50 tones if empty ----------
+  async function seedIfEmpty(){
+    await loadSongsFromDB();
+    if(state.songs.length > 0) return;
+    // generate 50 tones (progress feedback)
+    const total = 50;
+    const overlay = document.createElement('div');
+    Object.assign(overlay.style, { position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'grid',placeItems:'center',zIndex:9999,color:'#fff' });
+    overlay.innerHTML = `<div style="background:#061010;padding:18px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);max-width:520px;text-align:center">
+      <div style="font-weight:700;margin-bottom:8px">Khởi tạo thư viện mẫu (50 bài)...</div>
+      <div id="seedProgress" class="muted">0 / ${total}</div>
+    </div>`;
+    document.body.appendChild(overlay);
+    for(let i=0;i<total;i++){
+      const freq = 200 + Math.round(Math.sin(i)*200) + (i*7 % 300);
+      const blob = await generateToneWavBlob(freq, 6, 0.12);
+      const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      const meta = { id, title:`Sample ${i+1}`, artist:'MusicBox', genre: ['Lo-fi','Ambient','Chill','EDM','Jazz'][i%5], createdAt: Date.now(), likes:0, premium:false };
+      await saveSongBlob(blob, meta);
+      overlay.querySelector('#seedProgress').textContent = `${i+1} / ${total}`;
+    }
+    overlay.remove();
+    await loadSongsFromDB();
+    alert('Đã tạo 50 bài mẫu và lưu vào thư viện.');
+  }
+
+  // ---------- Tone generation (OfflineAudioContext -> WAV Blob) ----------
+  // returns Blob
+  async function generateToneWavBlob(freq=440, seconds=6, volume=0.12){
+    // OfflineAudioContext supported widely
+    const sampleRate = 44100;
+    const length = sampleRate * seconds;
+    const offline = new OfflineAudioContext(1, length, sampleRate);
+    const osc = offline.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const gain = offline.createGain();
+    // slight envelope
+    const now = 0;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.02);
+    gain.gain.setValueAtTime(volume, now + seconds - 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+    osc.connect(gain).connect(offline.destination);
+    osc.start(0); osc.stop(seconds);
+    const rendered = await offline.startRendering(); // returns AudioBuffer
+    const ch = rendered.getChannelData(0);
+    // encode WAV 16bit
+    const buffer = new ArrayBuffer(44 + ch.length * 2);
+    const view = new DataView(buffer);
+    function writeStr(off, str){ for(let i=0;i<str.length;i++) view.setUint8(off+i, str.charCodeAt(i)); }
+    let o = 0;
+    writeStr(o, 'RIFF'); o+=4;
+    view.setUint32(o, 36 + ch.length*2, true); o+=4;
+    writeStr(o, 'WAVE'); o+=4;
+    writeStr(o, 'fmt '); o+=4;
+    view.setUint32(o, 16, true); o+=4;
+    view.setUint16(o, 1, true); o+=2;
+    view.setUint16(o, 1, true); o+=2;
+    view.setUint32(o, sampleRate, true); o+=4;
+    view.setUint32(o, sampleRate*2, true); o+=4;
+    view.setUint16(o, 2, true); o+=2;
+    view.setUint16(o, 16, true); o+=2;
+    writeStr(o, 'data'); o+=4;
+    view.setUint32(o, ch.length*2, true); o+=4;
+    // samples
+    let idx = o;
+    for(let i=0;i<ch.length;i++){
+      let s = Math.max(-1, Math.min(1, ch[i]));
+      view.setInt16(idx, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      idx += 2;
+    }
+    return new Blob([view], { type: 'audio/wav' });
+  }
+
+  // ---------- Misc helpers ----------
+  function formatTime(t){
+    if(!isFinite(t) || isNaN(t)) return '0:00';
+    const m = Math.floor(t/60), s = Math.floor(t%60).toString().padStart(2,'0');
+    return `${m}:${s}`;
+  }
+
+  function activatePlayerTab(){
+    document.querySelector('#navTabs button[data-page="player"]').click();
+  }
+
+  // ---------- Delete all data ----------
+  document.getElementById('clearBtn').addEventListener('click', async ()=>{
+    if(!confirm('Xoá toàn bộ dữ liệu nhạc?')) return;
+    await idbDeleteAll();
+    await loadSongsFromDB();
+    alert('Đã xóa.');
+  });
+
+  // ---------- Export / Import metadata ----------
+  document.getElementById('exportBtn').addEventListener('click', async ()=>{
+    const recs = await idbGetAll();
+    // Export metadata only (without blobs) to keep file small
+    const meta = recs.map(r=>({
+      id: r.id, title: r.title, artist: r.artist, genre: r.genre, createdAt: r.createdAt, likes: r.likes || 0
+    }));
+    const blob = new Blob([JSON.stringify(meta, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'musicbox_meta.json'; document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById('importBtn').addEventListener('click', ()=> document.getElementById('importFile').click());
+  document.getElementById('importFile').addEventListener('change', async (e)=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    const text = await f.text();
+    try{
+      const arr = JSON.parse(text);
+      if(!Array.isArray(arr)) throw new Error('Invalid file');
+      // create metadata entries but without blobs => user must re-upload files to match ids
+      for(const m of arr){
+        const rec = { ...m, blob: null };
+        await idbPut(rec); // stores a record without blob
+      }
+      await loadSongsFromDB();
+      alert('Đã nhập metadata (lưu ý: không có file âm thanh).');
+    }catch(err){ alert('File không hợp lệ'); console.error(err); }
+  });
+
+  // ---------- Utility: delete song if blob is null when loading ----------
+  async function reconcileBlobs(){
+    // remove entries without blob
+    const recs = await idbGetAll();
+    for(const r of recs){
+      if(!r.blob){
+        // delete
+        await deleteSongById(r.id);
+      }
+    }
+  }
+
+  // ---------- Delete song (by id) helper used earlier ----------
+  // implemented above as deleteSongById
+
+  // ---------- Shuffle ----------
+  function shuffleQueue(){
+    for(let i=state.queue.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [state.queue[i], state.queue[j]] = [state.queue[j], state.queue[i]];
+    }
+    state.index = 0;
+    renderQueueUI();
+  }
+  document.getElementById('shuffleBtn').addEventListener('click', ()=>{ setQueue(state.songs.slice()); shuffleQueue(); playIndex(0); activatePlayerTab(); });
+
+  // search
+  document.getElementById('searchBtn').addEventListener('click', ()=>{
+    const q = document.getElementById('globalSearch').value.trim().toLowerCase();
+    if(!q) { renderTiles(); return; }
+    const results = state.songs.filter(s => (s.title + ' ' + (s.artist||'') + ' ' + (s.genre||'')).toLowerCase().includes(q));
+    if(results.length===0) return alert('Không tìm thấy.');
+    setQueue(results); playIndex(0); activatePlayerTab();
+  });
+
+  // delete song records that have null blob on load (cleanup)
+  async function init(){
+    await openDB();
+    await reconcileBlobs();
+    await seedIfEmpty(); // will load songs after seed
+    await loadSongsFromDB();
+    // initial selections
+    renderGenrePills();
+    renderTiles();
+    // if there are songs, set queue to all
+    if(state.songs.length) { setQueue(state.songs); }
+  }
+
+  // kick off
+  init().catch(err=>{ console.error('Init error', err); alert('Lỗi khởi tạo: ' + err.message); });
+
+  </script>
+</body>
+</html>
